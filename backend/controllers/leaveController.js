@@ -127,6 +127,24 @@ const deleteLeave = async (req, res) => {
     }
 
     await LeaveRequest.delete(req.params.id);
+
+    if (req.user.role === 'admin') {
+      await AuditLog.log({
+        actor_id: req.user.id,
+        actor_name: req.user.username || 'Admin',
+        action: 'LEAVE_DELETED',
+        entity_type: 'leave',
+        entity_id: existing.id,
+        details: {
+          employee: existing.user_name,
+          type: existing.type,
+          status: existing.status,
+          start_date: String(existing.start_date).slice(0, 10),
+          end_date: String(existing.end_date).slice(0, 10),
+        },
+      });
+    }
+
     res.json({ message: 'Antrag gelöscht.' });
   } catch (err) {
     console.error(err);

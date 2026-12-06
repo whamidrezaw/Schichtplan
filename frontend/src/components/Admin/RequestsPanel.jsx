@@ -105,6 +105,40 @@ export default function RequestsPanel({ users = [], onChanged }) {
     }
   };
 
+  const handleDeleteLeave = async (leave) => {
+    if (!confirm(`Urlaubs-/Abwesenheitsantrag von ${leave.user_name} (${fmtDate(leave.start_date)} – ${fmtDate(leave.end_date)}) wirklich dauerhaft löschen?`)) {
+      return;
+    }
+    setBusyId(`l-${leave.id}`);
+    try {
+      const { data } = await leavesAPI.delete(leave.id);
+      flash('success', `🗑️ ${data.message}`);
+      await loadAll();
+      onChanged?.();
+    } catch (err) {
+      flash('danger', err.response?.data?.message || 'Fehler beim Löschen.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteSwap = async (swap) => {
+    if (!confirm(`Schichttausch-Anfrage von ${swap.requester_name} am ${fmtDate(swap.shift_date)} wirklich dauerhaft löschen?`)) {
+      return;
+    }
+    setBusyId(`s-${swap.id}`);
+    try {
+      const { data } = await swapsAPI.delete(swap.id);
+      flash('success', `🗑️ ${data.message}`);
+      await loadAll();
+      onChanged?.();
+    } catch (err) {
+      flash('danger', err.response?.data?.message || 'Fehler beim Löschen.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleTargetChange = async (swap, newTargetId) => {
     setSwapTargets((t) => ({ ...t, [swap.id]: newTargetId }));
     setArbzgPending((p) => ({ ...p, [swap.id]: null }));
@@ -245,16 +279,16 @@ export default function RequestsPanel({ users = [], onChanged }) {
                     )}
                   </div>
 
-                  {l.status === 'pending' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 240 }}>
-                      <input
-                        className="form-input"
-                        style={{ padding: '6px 10px', fontSize: 12 }}
-                        placeholder="Optionaler Kommentar..."
-                        value={comments[`l-${l.id}`] || ''}
-                        onChange={(e) => setComments((c) => ({ ...c, [`l-${l.id}`]: e.target.value }))}
-                      />
-                      <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 260 }}>
+                    <input
+                      className="form-input"
+                      style={{ padding: '6px 10px', fontSize: 12 }}
+                      placeholder="Optionaler Kommentar..."
+                      value={comments[`l-${l.id}`] || ''}
+                      onChange={(e) => setComments((c) => ({ ...c, [`l-${l.id}`]: e.target.value }))}
+                    />
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {l.status !== 'approved' && (
                         <button
                           className="btn btn-primary btn-sm"
                           style={{ flex: 1, justifyContent: 'center', background: '#059669' }}
@@ -263,6 +297,8 @@ export default function RequestsPanel({ users = [], onChanged }) {
                         >
                           ✅ Genehmigen
                         </button>
+                      )}
+                      {l.status !== 'rejected' && (
                         <button
                           className="btn btn-danger btn-sm"
                           style={{ flex: 1, justifyContent: 'center' }}
@@ -271,9 +307,18 @@ export default function RequestsPanel({ users = [], onChanged }) {
                         >
                           ✕ Ablehnen
                         </button>
-                      </div>
+                      )}
+                      <button
+                        className="btn btn-outline btn-sm"
+                        style={{ color: '#b91c1c', borderColor: '#fecaca' }}
+                        disabled={isBusy}
+                        onClick={() => handleDeleteLeave(l)}
+                        title="Antrag dauerhaft löschen"
+                      >
+                        🗑️ Löschen
+                      </button>
                     </div>
-                  )}
+                  </div>
                 </div>
               </div>
             );
@@ -349,7 +394,7 @@ export default function RequestsPanel({ users = [], onChanged }) {
                   {/* Rechte Box: Tagesstatus & Einsatzprüfung des Ersatz-Mitarbeiters */}
                   <div style={S.infoBox}>
                     <div style={S.boxTitle}>2. Status des Ersatz-Mitarbeiters am {fmtDate(sw.shift_date)}</div>
-                    {sw.status !== 'pending' ? (
+                    {sw.status === 'approved' ? (
                       <div style={{ fontSize: 13, color: '#475569' }}>
                         Ersatz-Mitarbeiter: <strong>{sw.target_user_name || '—'}</strong>
                         {sw.admin_comment && (
@@ -422,8 +467,8 @@ export default function RequestsPanel({ users = [], onChanged }) {
                   </div>
                 </div>
 
-                {/* Live Konflikt- & ArbZG-Ampel (nur bei offenen Anfragen mit gewähltem Ersatz) */}
-                {sw.status === 'pending' && assessment && !isChecking && (
+                {/* Live Konflikt- & ArbZG-Ampel (bei offenen oder erneut geprüften Anfragen mit gewähltem Ersatz) */}
+                {sw.status !== 'approved' && assessment && !isChecking && (
                   <div style={{ marginTop: 10 }}>
                     {assessment.overlap && (
                       <div className="alert alert-danger" style={{ marginBottom: 6, fontSize: 12.5 }}>
@@ -453,8 +498,8 @@ export default function RequestsPanel({ users = [], onChanged }) {
                   </div>
                 )}
 
-                {/* Explizite ArbZG-Bestätigung nach Klick auf Übertragen */}
-                {sw.status === 'pending' && pendingViolations && pendingViolations.length > 0 && (
+                {/* Explizite ArbZG-Bestätigung nach Klick auf Genehmigen */}
+                {sw.status !== 'approved' && pendingViolations && pendingViolations.length > 0 && (
                   <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, background: '#fffbeb', border: '1px solid #f59e0b' }}>
                     <div style={{ fontSize: 12.5, fontWeight: 700, color: '#92400e', marginBottom: 6 }}>
                       ⚠️ Möchten Sie die Schicht trotz ArbZG-Warnung übertragen? Diese Ausnahme wird im Änderungsprotokoll vermerkt.
@@ -478,8 +523,8 @@ export default function RequestsPanel({ users = [], onChanged }) {
                   </div>
                 )}
 
-                {/* Aktionsleiste für offene Anfragen */}
-                {sw.status === 'pending' && (
+                {/* Aktionsleiste für alle Tauschanfragen (Genehmigen / Ablehnen / Löschen) */}
+                {sw.status !== 'approved' ? (
                   <div style={S.actionBar}>
                     <select
                       className="form-input form-select"
@@ -503,23 +548,46 @@ export default function RequestsPanel({ users = [], onChanged }) {
                       value={comments[`s-${sw.id}`] || ''}
                       onChange={(e) => setComments((c) => ({ ...c, [`s-${sw.id}`]: e.target.value }))}
                     />
-                    <div style={{ display: 'flex', gap: 6, flex: '0 0 auto' }}>
+                    <div style={{ display: 'flex', gap: 6, flex: '0 0 auto', flexWrap: 'wrap' }}>
                       <button
                         className="btn btn-primary btn-sm"
                         style={{ background: '#059669' }}
                         disabled={isBusy || Boolean(assessment?.overlap) || Boolean(assessment?.leave)}
                         onClick={() => handleSwapDecision(sw, 'approved')}
                       >
-                        ✅ Übertragen
+                        ✅ Genehmigen
                       </button>
+                      {sw.status !== 'rejected' && (
+                        <button
+                          className="btn btn-danger btn-sm"
+                          disabled={isBusy}
+                          onClick={() => handleSwapDecision(sw, 'rejected')}
+                        >
+                          ✕ Ablehnen
+                        </button>
+                      )}
                       <button
-                        className="btn btn-danger btn-sm"
+                        className="btn btn-outline btn-sm"
+                        style={{ color: '#b91c1c', borderColor: '#fecaca' }}
                         disabled={isBusy}
-                        onClick={() => handleSwapDecision(sw, 'rejected')}
+                        onClick={() => handleDeleteSwap(sw)}
+                        title="Tauschanfrage dauerhaft löschen"
                       >
-                        ✕ Ablehnen
+                        🗑️ Löschen
                       </button>
                     </div>
+                  </div>
+                ) : (
+                  <div style={{ ...S.actionBar, justifyContent: 'flex-end' }}>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      style={{ color: '#b91c1c', borderColor: '#fecaca' }}
+                      disabled={isBusy}
+                      onClick={() => handleDeleteSwap(sw)}
+                      title="Eintrag dauerhaft löschen"
+                    >
+                      🗑️ Löschen
+                    </button>
                   </div>
                 )}
               </div>

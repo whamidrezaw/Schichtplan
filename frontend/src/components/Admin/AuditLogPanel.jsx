@@ -8,8 +8,10 @@ const ACTION_META = {
   SHIFT_DELETED:  { label: 'Schicht gelöscht', badge: 'badge-red' },
   SWAP_APPROVED:  { label: 'Tausch genehmigt', badge: 'badge-green' },
   SWAP_REJECTED:  { label: 'Tausch abgelehnt', badge: 'badge-red' },
+  SWAP_DELETED:   { label: 'Tausch gelöscht', badge: 'badge-red' },
   LEAVE_APPROVED: { label: 'Urlaub genehmigt', badge: 'badge-green' },
   LEAVE_REJECTED: { label: 'Urlaub abgelehnt', badge: 'badge-red' },
+  LEAVE_DELETED:  { label: 'Urlaub gelöscht', badge: 'badge-red' },
   WEEK_COPIED:    { label: 'Woche kopiert', badge: 'badge-blue' },
 };
 

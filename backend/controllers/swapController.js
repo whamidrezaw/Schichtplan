@@ -427,6 +427,24 @@ const deleteSwap = async (req, res) => {
     }
 
     await ShiftSwap.delete(req.params.id);
+
+    if (req.user.role === 'admin') {
+      await AuditLog.log({
+        actor_id: req.user.id,
+        actor_name: req.user.username || 'Admin',
+        action: 'SWAP_DELETED',
+        entity_type: 'swap',
+        entity_id: swap.id,
+        details: {
+          shift_id: swap.shift_id,
+          shift_date: String(swap.shift_date).slice(0, 10),
+          status: swap.status,
+          requester_id: swap.requester_id,
+          target_user_id: swap.target_user_id,
+        },
+      });
+    }
+
     res.json({ message: 'Tauschanfrage gelöscht.' });
   } catch (err) {
     console.error(err);

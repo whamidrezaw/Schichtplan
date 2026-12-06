@@ -47,9 +47,6 @@ export default function AdminDashboard() {
   const [pendingCount, setPendingCount] = useState(0);
   const [notifying, setNotifying] = useState(false);
   const [notifyMsg, setNotifyMsg] = useState('');
-  const [copying, setCopying] = useState(false);
-  const [copyMsg, setCopyMsg] = useState('');
-  const [calKey, setCalKey] = useState(0);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [usersLoading, setUL] = useState(true);
 
@@ -104,22 +101,6 @@ export default function AdminDashboard() {
       setNotifyMsg('Fehler beim Senden.');
     }
     setNotifying(false);
-  };
-
-  const handleCopyWeek = async () => {
-    const targetWeek = getTargetWeekMonday(year, month);
-    setCopying(true);
-    setCopyMsg('');
-    try {
-      const { data } = await shiftsAPI.copyWeek({ targetWeek });
-      setCopyMsg(data.message);
-      setCalKey((k) => k + 1);
-      await fetchUsers();
-    } catch (err) {
-      setCopyMsg(err.response?.data?.message || 'Fehler beim Kopieren.');
-    } finally {
-      setCopying(false);
-    }
   };
 
   const exceeded = summary.filter((s) => s.exceeded);
@@ -223,26 +204,11 @@ export default function AdminDashboard() {
             {tab === 0 && (
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 {notifyMsg && <span style={{ fontSize: 12, color: '#059669', fontWeight: 500 }}>✅ {notifyMsg}</span>}
-                <button
-                  className="btn btn-outline btn-sm"
-                  onClick={handleCopyWeek}
-                  disabled={copying}
-                  title="Schichten der Vorwoche in die aktuelle/erste Woche dieses Monats kopieren"
-                >
-                  {copying ? 'Kopiere…' : '📋 Vorwoche kopieren'}
-                </button>
                 <button className="btn btn-primary btn-sm" onClick={handleNotify} disabled={notifying}>
                   {notifying ? 'Senden…' : '🔔 Monatsplan melden'}
                 </button>
               </div>
             )}
-          </div>
-        )}
-
-        {tab === 0 && copyMsg && (
-          <div className="alert alert-success" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-            <span>📋 {copyMsg}</span>
-            <button onClick={() => setCopyMsg('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#15803d', fontWeight: 700 }}>✕</button>
           </div>
         )}
 
@@ -261,7 +227,7 @@ export default function AdminDashboard() {
                   boxShadow: '0 1px 4px rgba(0,0,0,0.07)',
                 }}
               >
-                <ShiftCalendar key={calKey} users={users} year={year} month={month} summary={summary} focusTrigger={focusTrigger} onRefresh={fetchUsers} />
+                <ShiftCalendar users={users} year={year} month={month} summary={summary} focusTrigger={focusTrigger} onRefresh={fetchUsers} />
               </div>
             )}
           </>
