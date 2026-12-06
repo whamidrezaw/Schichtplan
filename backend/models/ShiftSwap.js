@@ -66,7 +66,7 @@ const ShiftSwap = {
 
   findById: async (id) => {
     const [rows] = await pool.execute(
-      `SELECT sw.*, s.user_id AS shift_owner_id, s.shift_date, s.start_time, s.end_time
+      `SELECT sw.*, s.user_id AS shift_owner_id, s.shift_date, s.start_time, s.end_time, s.break_minutes
        FROM shift_swaps sw
        JOIN shifts s ON sw.shift_id = s.id
        WHERE sw.id = ?`,

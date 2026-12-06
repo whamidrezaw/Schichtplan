@@ -6,6 +6,7 @@ const { createSwapRules, reviewStatusRules, idParamRule } = require('../middlewa
 
 router.get('/colleagues', protect, c.getColleagues);
 router.get('/', protect, c.getSwaps);
+router.get('/:id/check', protect, adminOnly, idParamRule, c.checkSwapTarget);
 router.post('/', protect, createSwapRules, c.createSwap);
 router.put('/:id/status', protect, adminOnly, reviewStatusRules, c.reviewSwap);
 router.delete('/:id', protect, idParamRule, c.deleteSwap);

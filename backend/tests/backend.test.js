@@ -25,6 +25,7 @@ const { checkArbZG } = require('../utils/arbzgGuard');
 const { generateIcs } = require('../utils/icsGenerator');
 const AuditLog = require('../models/AuditLog');
 const Availability = require('../models/Availability');
+const Notification = require('../models/Notification');
 const calendarController = require('../controllers/calendarController');
 const availabilityController = require('../controllers/availabilityController');
 
@@ -528,5 +529,108 @@ test('shiftController.createShift: allows saving over unavailable day with clear
     Shift.getTotalHoursByWeek = origTotalH;
     Shift.create = origCreate;
     AuditLog.log = origAudit;
+  }
+});
+
+// ── 13. Swap Target Evaluation (Free/Busy, 11h Rest & Combined Daily Hours) ──
+test('swapController.evaluateSwapTarget: detects same-day shifts, 11h rest violation, and combined >10h', async () => {
+  const origFindAdj = Shift.findAdjacentByUser;
+  const origFindLeave = LeaveRequest.findApprovedForUserOnDate;
+  const origFindAvail = Availability.findForUserOnDate;
+
+  try {
+    // Target worked until 22:00 previous day (only 9h rest before 07:00) AND already has 15:00-20:00 same day (6.5h + 5h = 11.5h > 10h)
+    Shift.findAdjacentByUser = async () => [
+      { id: 301, shift_date: '2026-06-14', start_time: '14:00:00', end_time: '22:00:00', break_minutes: 30 },
+      { id: 302, shift_date: '2026-06-15', start_time: '15:00:00', end_time: '20:00:00', break_minutes: 0 },
+    ];
+    LeaveRequest.findApprovedForUserOnDate = async () => null;
+    Availability.findForUserOnDate = async () => ({ status: 'limited', start_time: '08:00:00', end_time: '14:00:00', note: 'Nur vormittags' });
+
+    const assessment = await swapController.evaluateSwapTarget(
+      { id: 10, shift_id: 99, shift_date: '2026-06-15', start_time: '07:00:00', end_time: '14:00:00', break_minutes: 30 },
+      8
+    );
+
+    assert.equal(assessment.is_free_on_day, false);
+    assert.equal(assessment.same_day_shifts.length, 1);
+    assert.equal(assessment.adjacent_shifts.length, 1);
+    assert.equal(assessment.overlap, null);
+    assert.ok(assessment.arbzg_violations.some((v) => v.rule === 'ARBZG_REST_11H'));
+    assert.ok(assessment.arbzg_violations.some((v) => v.rule === 'ARBZG_DAILY_COMBINED_10H'));
+    assert.equal(assessment.can_approve_cleanly, false);
+  } finally {
+    Shift.findAdjacentByUser = origFindAdj;
+    LeaveRequest.findApprovedForUserOnDate = origFindLeave;
+    Availability.findForUserOnDate = origFindAvail;
+  }
+});
+
+test('swapController.reviewSwap: returns 422 ARBZG_WARNING on 11h rest violation and allows audited override', async () => {
+  const origSwapFind = ShiftSwap.findById;
+  const origApproveTx = ShiftSwap.approveAndReassignTx;
+  const origFindLeave = LeaveRequest.findApprovedForUserOnDate;
+  const origFindAdj = Shift.findAdjacentByUser;
+  const origFindAvail = Availability.findForUserOnDate;
+  const origAudit = AuditLog.log;
+  const origNotif = Notification.create;
+
+  const auditEntries = [];
+
+  try {
+    ShiftSwap.findById = async () => ({
+      id: 42,
+      shift_id: 99,
+      requester_id: 2,
+      target_user_id: 8,
+      shift_date: '2026-06-15',
+      start_time: '06:00:00',
+      end_time: '14:00:00',
+      break_minutes: 30,
+    });
+    LeaveRequest.findApprovedForUserOnDate = async () => null;
+    // Target worked until 22:00 previous evening -> only 8h rest!
+    Shift.findAdjacentByUser = async () => [
+      { id: 501, shift_date: '2026-06-14', start_time: '14:00:00', end_time: '22:00:00', break_minutes: 30 },
+    ];
+    Availability.findForUserOnDate = async () => null;
+    ShiftSwap.approveAndReassignTx = async () => {};
+    AuditLog.log = async (entry) => auditEntries.push(entry);
+    Notification.create = async () => {};
+
+    let statusCode = null;
+    let body = null;
+    const res = {
+      status(c) { statusCode = c; return { json(b) { body = b; } }; },
+      json(b) { statusCode = 200; body = b; },
+    };
+
+    // Without override -> 422 ARBZG_WARNING
+    await swapController.reviewSwap(
+      { params: { id: 42 }, body: { status: 'approved', target_user_id: 8 }, user: { id: 1, username: 'admin' } },
+      res
+    );
+    assert.equal(statusCode, 422);
+    assert.equal(body.code, 'ARBZG_WARNING');
+    assert.ok(body.violations.some((v) => v.rule === 'ARBZG_REST_11H'));
+    assert.equal(auditEntries.length, 0);
+
+    // With explicit override_arbzg -> 200 + AuditLog with is_override=true
+    await swapController.reviewSwap(
+      { params: { id: 42 }, body: { status: 'approved', target_user_id: 8, override_arbzg: true }, user: { id: 1, username: 'admin' } },
+      res
+    );
+    assert.equal(statusCode, 200);
+    assert.equal(auditEntries.length, 1);
+    assert.equal(auditEntries[0].is_override, true);
+    assert.equal(auditEntries[0].action, 'SWAP_APPROVED');
+  } finally {
+    ShiftSwap.findById = origSwapFind;
+    ShiftSwap.approveAndReassignTx = origApproveTx;
+    LeaveRequest.findApprovedForUserOnDate = origFindLeave;
+    Shift.findAdjacentByUser = origFindAdj;
+    Availability.findForUserOnDate = origFindAvail;
+    AuditLog.log = origAudit;
+    Notification.create = origNotif;
   }
 });

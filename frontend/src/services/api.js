@@ -52,11 +52,12 @@ export const leavesAPI = {
 };
 
 export const swapsAPI = {
-  getAll:        status     => api.get('/swaps', { params: status ? { status } : {} }),
-  getColleagues: ()         => api.get('/swaps/colleagues'),
-  create:        d          => api.post('/swaps', d),
-  review:        (id,d)     => api.put(`/swaps/${id}/status`, d),
-  delete:        id         => api.delete(`/swaps/${id}`),
+  getAll:        status        => api.get('/swaps', { params: status ? { status } : {} }),
+  checkTarget:   (id, userId)  => api.get(`/swaps/${id}/check`, { params: { target_user_id: userId } }),
+  getColleagues: ()            => api.get('/swaps/colleagues'),
+  create:        d             => api.post('/swaps', d),
+  review:        (id,d)        => api.put(`/swaps/${id}/status`, d),
+  delete:        id            => api.delete(`/swaps/${id}`),
 };
 
 export const reportsAPI = {
