@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+*.log
+*.sql
+*.sql.gz
+*.zip
+*.tar.gz
+.DS_Store
+Thumbs.db
+PROJECT-INTELLIGENCE/

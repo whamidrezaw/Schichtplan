@@ -1,0 +1,20 @@
+{
+  "name": "Schichtplan",
+  "short_name": "Schichtplan",
+  "description": "Dienstpläne, Verfügbarkeiten, Urlaubsanträge, Schichttausch und Stundenübersicht",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f1f5f9",
+  "theme_color": "#2563eb",
+  "lang": "de",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
