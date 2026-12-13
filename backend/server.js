@@ -52,7 +52,16 @@ app.use('/api/audit',         require('./routes/audit'));
 app.use('/api/calendar',      require('./routes/calendar'));
 app.use('/api/availability',  require('./routes/availability'));
 
-app.get('/api/health', (req, res) => res.json({ status: 'ok', time: new Date() }));
+const healthCheck = async (req, res) => {
+  try {
+    await pool.execute('SELECT 1');
+    res.json({ status: 'ok', db: 'up', time: new Date() });
+  } catch (err) {
+    res.status(503).json({ status: 'error', db: 'down', time: new Date() });
+  }
+};
+
+app.get('/api/health', healthCheck);
 app.use((req, res) => res.status(404).json({ message: 'Route nicht gefunden.' }));
 app.use((err, req, res, next) => {
   logger.error('unhandled_error', { requestId: req.requestId, message: err.message });
@@ -106,4 +115,8 @@ const gracefulShutdown = (signal) => {
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
-start();
+if (require.main === module) {
+  start();
+}
+
+module.exports = { app, healthCheck };

@@ -1,0 +1,36 @@
+name: CI – Tests & Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Backend-Abhängigkeiten installieren
+        run: npm --prefix backend ci
+
+      - name: Backend-Unit-Tests ausführen
+        env:
+          NODE_ENV: test
+        run: node --test backend/tests/backend.test.js
+
+      - name: Frontend-Abhängigkeiten installieren
+        run: npm --prefix frontend ci
+
+      - name: Frontend-Produktionsbuild prüfen
+        run: npm --prefix frontend run build

@@ -29,6 +29,8 @@ const Availability = require('../models/Availability');
 const Notification = require('../models/Notification');
 const calendarController = require('../controllers/calendarController');
 const availabilityController = require('../controllers/availabilityController');
+process.env.NODE_ENV = 'test';
+const { healthCheck } = require('../server');
 
 // ── 1. Hours Calculator & Overnight Shifts ──
 test('hoursCalculator: calculates day and overnight shift duration with break deduction', () => {
@@ -789,5 +791,33 @@ test('BUG-001: swapController.reviewSwap rejects already-approved swap and chang
     assert.equal(body.code, 'SHIFT_OWNER_CHANGED');
   } finally {
     ShiftSwap.findById = origSwapFind;
+  }
+});
+
+// ── 16. REL-001: /api/health verifies DB connectivity (200 up / 503 down) ──
+test('REL-001: healthCheck returns 200 when DB responds and 503 when DB is unreachable', async () => {
+  const origExecute = db.pool.execute;
+
+  try {
+    let statusCode = 200;
+    let body = null;
+    const res = {
+      status(c) { statusCode = c; return { json(b) { body = b; } }; },
+      json(b) { statusCode = 200; body = b; },
+    };
+
+    db.pool.execute = async () => [[{ 1: 1 }]];
+    await healthCheck({}, res);
+    assert.equal(statusCode, 200);
+    assert.equal(body.status, 'ok');
+    assert.equal(body.db, 'up');
+
+    db.pool.execute = async () => { throw new Error('ECONNREFUSED'); };
+    await healthCheck({}, res);
+    assert.equal(statusCode, 503);
+    assert.equal(body.status, 'error');
+    assert.equal(body.db, 'down');
+  } finally {
+    db.pool.execute = origExecute;
   }
 });
