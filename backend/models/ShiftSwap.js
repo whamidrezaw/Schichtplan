@@ -110,11 +110,30 @@ const ShiftSwap = {
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
+      // Feste Sperrreihenfolge: erst shift_swaps, dann shifts (verhindert Deadlocks)
+      const [swapRows] = await conn.execute(
+        'SELECT id, shift_id, requester_id, status FROM shift_swaps WHERE id = ? FOR UPDATE',
+        [swapId]
+      );
+      if (!swapRows[0] || swapRows[0].status === 'approved') {
+        const err = new Error('Tauschanfrage wurde bereits genehmigt.');
+        err.code = 'SWAP_ALREADY_APPROVED';
+        throw err;
+      }
+      const [shiftRows] = await conn.execute(
+        'SELECT id, user_id FROM shifts WHERE id = ? FOR UPDATE',
+        [shiftId]
+      );
+      if (!shiftRows[0] || parseInt(shiftRows[0].user_id, 10) !== parseInt(swapRows[0].requester_id, 10)) {
+        const err = new Error('Die Schicht gehört nicht mehr dem Antragsteller.');
+        err.code = 'SHIFT_OWNER_CHANGED';
+        throw err;
+      }
       await conn.execute('UPDATE shifts SET user_id = ? WHERE id = ?', [targetUserId, shiftId]);
       await conn.execute(
         `UPDATE shift_swaps
          SET status = 'approved', target_user_id = ?, admin_comment = ?, reviewed_by = ?
-         WHERE id = ?`,
+         WHERE id = ? AND status != 'approved'`,
         [targetUserId, adminComment || null, reviewedBy, swapId]
       );
       await conn.commit();

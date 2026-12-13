@@ -31,7 +31,10 @@ const validateEnv = () => {
   const required = ['DB_HOST', 'DB_NAME', 'DB_USER', 'JWT_SECRET'];
   const missing = required.filter((key) => !process.env[key]);
   if (missing.length > 0) {
-    console.warn(`⚠️ Fehlende Umgebungsvariablen in .env: ${missing.join(', ')}`);
+    console.error(`❌ Kritischer Konfigurationsfehler – fehlende Variablen in .env: ${missing.join(', ')}`);
+    if (process.env.NODE_ENV !== 'test') {
+      process.exit(1);
+    }
   }
 };
 

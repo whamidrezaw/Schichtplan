@@ -20,7 +20,8 @@ const Shift = require('../models/Shift');
 const User = require('../models/User');
 const swapController = require('../controllers/swapController');
 const shiftController = require('../controllers/shiftController');
-const { requestLogger } = require('../utils/logger');
+const { requestLogger, sanitizePath } = require('../utils/logger');
+const leavesRouter = require('../routes/leaves');
 const { checkArbZG } = require('../utils/arbzgGuard');
 const { generateIcs } = require('../utils/icsGenerator');
 const AuditLog = require('../models/AuditLog');
@@ -128,17 +129,24 @@ test('ShiftSwap.approveAndReassignTx: commits on success and rolls back on failu
   const ops = [];
 
   try {
-    // Success path
+    // Success path (strict lock ordering: SELECT shift_swaps FOR UPDATE -> SELECT shifts FOR UPDATE -> UPDATE -> UPDATE)
+    let okStep = 0;
     db.pool.getConnection = async () => ({
       beginTransaction: async () => ops.push('BEGIN'),
-      execute: async (sql) => ops.push(sql.trim().split(' ')[0]),
+      execute: async (sql) => {
+        okStep++;
+        ops.push(sql.trim().split(' ')[0]);
+        if (okStep === 1) return [[{ id: 5, shift_id: 99, requester_id: 2, status: 'pending' }]];
+        if (okStep === 2) return [[{ id: 99, user_id: 2 }]];
+        return [{ affectedRows: 1 }];
+      },
       commit: async () => ops.push('COMMIT'),
       rollback: async () => ops.push('ROLLBACK'),
       release: () => ops.push('RELEASE'),
     });
 
     await ShiftSwap.approveAndReassignTx(5, 99, 12, 'OK', 1);
-    assert.deepEqual(ops, ['BEGIN', 'UPDATE', 'UPDATE', 'COMMIT', 'RELEASE']);
+    assert.deepEqual(ops, ['BEGIN', 'SELECT', 'SELECT', 'UPDATE', 'UPDATE', 'COMMIT', 'RELEASE']);
 
     // Failure path -> must rollback and release
     const failOps = [];
@@ -147,8 +155,11 @@ test('ShiftSwap.approveAndReassignTx: commits on success and rolls back on failu
       beginTransaction: async () => failOps.push('BEGIN'),
       execute: async () => {
         callNum++;
+        if (callNum === 1) {
+          failOps.push('LOCK_SWAP');
+          return [[{ id: 5, shift_id: 99, requester_id: 2, status: 'pending' }]];
+        }
         if (callNum === 2) throw new Error('Simulated DB error');
-        failOps.push('UPDATE_1');
       },
       commit: async () => failOps.push('COMMIT'),
       rollback: async () => failOps.push('ROLLBACK'),
@@ -159,7 +170,7 @@ test('ShiftSwap.approveAndReassignTx: commits on success and rolls back on failu
       () => ShiftSwap.approveAndReassignTx(5, 99, 12, 'OK', 1),
       /Simulated DB error/
     );
-    assert.deepEqual(failOps, ['BEGIN', 'UPDATE_1', 'ROLLBACK', 'RELEASE']);
+    assert.deepEqual(failOps, ['BEGIN', 'LOCK_SWAP', 'ROLLBACK', 'RELEASE']);
   } finally {
     db.pool.getConnection = origGetConn;
   }
@@ -223,8 +234,9 @@ test('notifications: escapes HTML to prevent XSS and formats German dates withou
   assert.equal(formatDate('2026-05-31'), 'Sonntag, 31.5.2026');
 });
 
-test('roleCheck & auth middleware: enforce JWT and admin-only boundaries', () => {
+test('roleCheck & auth middleware: enforce JWT, active status, and admin-only boundaries', async () => {
   process.env.JWT_SECRET = 'test_secret_key_for_unit_tests_123456';
+  const origFindById = User.findById;
   let statusCode = null;
   let nextCalled = false;
   const res = {
@@ -234,18 +246,48 @@ test('roleCheck & auth middleware: enforce JWT and admin-only boundaries', () =>
     },
   };
 
-  adminOnly({ user: { role: 'employee' } }, res, () => { nextCalled = true; });
-  assert.equal(statusCode, 403);
-  assert.equal(nextCalled, false);
+  try {
+    adminOnly({ user: { role: 'employee' } }, res, () => { nextCalled = true; });
+    assert.equal(statusCode, 403);
+    assert.equal(nextCalled, false);
 
-  protect({ headers: {} }, res, () => { nextCalled = true; });
-  assert.equal(statusCode, 401);
+    await protect({ headers: {} }, res, () => { nextCalled = true; });
+    assert.equal(statusCode, 401);
 
-  const token = jwt.sign({ id: 7, username: 'alex', role: 'admin' }, process.env.JWT_SECRET);
-  const req = { headers: { authorization: `Bearer ${token}` } };
-  protect(req, res, () => { nextCalled = true; });
-  assert.equal(nextCalled, true);
-  assert.equal(req.user.role, 'admin');
+    // Active user passes protect
+    User.findById = async () => ({ id: 7, username: 'alex', role: 'admin', is_active: 1 });
+    const token = jwt.sign({ id: 7, username: 'alex', role: 'admin' }, process.env.JWT_SECRET);
+    const req = { headers: { authorization: `Bearer ${token}` } };
+    await protect(req, res, () => { nextCalled = true; });
+    assert.equal(nextCalled, true);
+    assert.equal(req.user.role, 'admin');
+
+    // Deactivated user (is_active: 0) is rejected with 401 (SEC-002)
+    nextCalled = false;
+    statusCode = null;
+    User.findById = async () => ({ id: 7, username: 'alex', role: 'employee', is_active: 0 });
+    await protect(req, res, () => { nextCalled = true; });
+    assert.equal(statusCode, 401);
+    assert.equal(nextCalled, false);
+  } finally {
+    User.findById = origFindById;
+  }
+});
+
+test('leaves route & logger sanitizePath: enforce adminOnly on /month (SEC-001) and redact calendar token (PRIV-001)', () => {
+  const monthLayer = leavesRouter.stack.find(
+    (layer) => layer.route && layer.route.path === '/month' && layer.route.methods.get
+  );
+  assert.ok(monthLayer, 'GET /month route must exist');
+  const handlerNames = monthLayer.route.stack.map((s) => s.handle.name);
+  assert.ok(handlerNames.includes('protect'), 'GET /month must use protect');
+  assert.ok(handlerNames.includes('adminOnly'), 'GET /month must use adminOnly');
+
+  assert.equal(
+    sanitizePath('/shift/api/calendar/feed/abcdef0123456789abcdef0123456789abcdef0123456789.ics?v=1'),
+    '/shift/api/calendar/feed/<REDACTED>?v=1'
+  );
+  assert.equal(sanitizePath('/api/shifts?week=2026-12-07'), '/api/shifts?week=2026-12-07');
 });
 
 // ── 7. Copy Previous Week: skips overlapping/duplicate shifts & approved leave days (FEAT-002) ──
@@ -632,5 +674,120 @@ test('swapController.reviewSwap: returns 422 ARBZG_WARNING on 11h rest violation
     Availability.findForUserOnDate = origFindAvail;
     AuditLog.log = origAudit;
     Notification.create = origNotif;
+  }
+});
+
+// ── 14. BUG-002: Overnight limited availability warning & unified checkArbZG daily >10h ──
+test('BUG-002: overnight shift triggers limited availability warning and checkArbZG flags combined >10h', async () => {
+  const origFindById = User.findById;
+  const origFindAdj = Shift.findAdjacentByUser;
+  const origFindLeave = LeaveRequest.findApprovedForUserOnDate;
+  const origFindAvail = Availability.findForUserOnDate;
+  const origTotalH = Shift.getTotalHoursByWeek;
+  const origCreate = Shift.create;
+  const origAudit = AuditLog.log;
+
+  try {
+    // 1. Unified checkArbZG catches combined >10h net across two same-day shifts
+    const combinedViolations = checkArbZG(
+      { shift_date: '2026-06-18', start_time: '14:00', end_time: '20:00', break_minutes: 0 },
+      [{ id: 701, shift_date: '2026-06-18', start_time: '06:00:00', end_time: '12:00:00', break_minutes: 0 }]
+    );
+    assert.ok(combinedViolations.some((v) => v.rule === 'ARBZG_DAILY_COMBINED_10H'));
+
+    // 2. Overnight shift 22:00-06:00 vs limited availability 08:00-23:00 must emit warning
+    User.findById = async () => ({ id: 5, name: 'Max', weekly_hours: 40 });
+    Shift.findAdjacentByUser = async () => [];
+    LeaveRequest.findApprovedForUserOnDate = async () => null;
+    Availability.findForUserOnDate = async () => ({
+      status: 'limited',
+      start_time: '08:00:00',
+      end_time: '23:00:00',
+    });
+    Shift.getTotalHoursByWeek = async () => 0;
+    Shift.create = async () => 901;
+    AuditLog.log = async () => {};
+
+    let statusCode = null;
+    let body = null;
+    const res = {
+      status(c) { statusCode = c; return { json(b) { body = b; } }; },
+      json(b) { body = b; },
+    };
+
+    await shiftController.createShift(
+      {
+        body: { user_id: 5, shift_date: '2026-06-18', start_time: '22:00', end_time: '06:00', break_minutes: 30 },
+        user: { id: 1, username: 'admin', role: 'admin' },
+      },
+      res
+    );
+
+    assert.equal(statusCode, 201);
+    assert.ok(body.warning && body.warning.includes('eingeschränkt verfügbar'));
+  } finally {
+    User.findById = origFindById;
+    Shift.findAdjacentByUser = origFindAdj;
+    LeaveRequest.findApprovedForUserOnDate = origFindLeave;
+    Availability.findForUserOnDate = origFindAvail;
+    Shift.getTotalHoursByWeek = origTotalH;
+    Shift.create = origCreate;
+    AuditLog.log = origAudit;
+  }
+});
+
+// ── 15. BUG-001: Duplicate swap approval & changed shift owner return 409 Conflict ──
+test('BUG-001: swapController.reviewSwap rejects already-approved swap and changed shift owner with 409', async () => {
+  const origSwapFind = ShiftSwap.findById;
+
+  try {
+    let statusCode = null;
+    let body = null;
+    const res = {
+      status(c) { statusCode = c; return { json(b) { body = b; } }; },
+      json(b) { statusCode = 200; body = b; },
+    };
+
+    // Case 1: Already approved -> 409 SWAP_ALREADY_APPROVED
+    ShiftSwap.findById = async () => ({
+      id: 55,
+      shift_id: 99,
+      shift_owner_id: 2,
+      requester_id: 2,
+      target_user_id: 8,
+      status: 'approved',
+      shift_date: '2026-06-18',
+      start_time: '08:00:00',
+      end_time: '16:00:00',
+    });
+    await swapController.reviewSwap(
+      { params: { id: 55 }, body: { status: 'approved', target_user_id: 8 }, user: { id: 1, username: 'admin' } },
+      res
+    );
+    assert.equal(statusCode, 409);
+    assert.equal(body.code, 'SWAP_ALREADY_APPROVED');
+
+    // Case 2: Shift owner changed since request -> 409 SHIFT_OWNER_CHANGED
+    statusCode = null;
+    body = null;
+    ShiftSwap.findById = async () => ({
+      id: 56,
+      shift_id: 99,
+      shift_owner_id: 9,
+      requester_id: 2,
+      target_user_id: 8,
+      status: 'pending',
+      shift_date: '2026-06-18',
+      start_time: '08:00:00',
+      end_time: '16:00:00',
+    });
+    await swapController.reviewSwap(
+      { params: { id: 56 }, body: { status: 'approved', target_user_id: 8 }, user: { id: 1, username: 'admin' } },
+      res
+    );
+    assert.equal(statusCode, 409);
+    assert.equal(body.code, 'SHIFT_OWNER_CHANGED');
+  } finally {
+    ShiftSwap.findById = origSwapFind;
   }
 });

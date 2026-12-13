@@ -1,4 +1,4 @@
-const { toIntervalMinutes } = require('./hoursCalculator');
+const { toIntervalMinutes, calcShiftHours } = require('./hoursCalculator');
 
 /**
  * Prüft eine geplante Schicht gegen das deutsche Arbeitszeitgesetz (ArbZG):
@@ -36,8 +36,29 @@ const checkArbZG = (candidate, adjacentShifts = [], excludeShiftId = null) => {
     });
   }
 
-  // §5 ArbZG — 11 Stunden ununterbrochene Ruhezeit (660 Minuten)
+  // §3 ArbZG — Kumulierte Netto-Arbeitszeit bei Mehrfachschichten am selben Tag (> 10 Std.)
   const exclId = excludeShiftId !== null && excludeShiftId !== undefined ? parseInt(excludeShiftId, 10) : null;
+  const candDate = String(candidate.shift_date).slice(0, 10);
+  const sameDayOther = adjacentShifts.filter(
+    (s) =>
+      (exclId === null || parseInt(s.id, 10) !== exclId) &&
+      String(s.shift_date).slice(0, 10) === candDate
+  );
+  if (sameDayOther.length > 0) {
+    const existingSameDayMin = sameDayOther.reduce(
+      (sum, s) => sum + Math.round(calcShiftHours(s.start_time, s.end_time, s.break_minutes || 0) * 60),
+      0
+    );
+    const combinedNet = netMin + existingSameDayMin;
+    if (combinedNet > 600) {
+      violations.push({
+        rule: 'ARBZG_DAILY_COMBINED_10H',
+        message: `§3 ArbZG: Gesamte Netto-Arbeitszeit an diesem Tag läge bei ${(combinedNet / 60).toFixed(1)} Std. (über dem Maximum von 10 Std./Tag).`,
+      });
+    }
+  }
+
+  // §5 ArbZG — 11 Stunden ununterbrochene Ruhezeit (660 Minuten)
   for (const s of adjacentShifts) {
     if (exclId !== null && parseInt(s.id, 10) === exclId) continue;
     const ex = toIntervalMinutes(s.shift_date, s.start_time, s.end_time);

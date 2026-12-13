@@ -4,7 +4,7 @@ const LeaveRequest = require('../models/LeaveRequest');
 const Notification = require('../models/Notification');
 const AuditLog = require('../models/AuditLog');
 const Availability = require('../models/Availability');
-const { calcShiftHours, willExceedContract, findOverlappingShift } = require('../utils/hoursCalculator');
+const { calcShiftHours, willExceedContract, findOverlappingShift, toIntervalMinutes } = require('../utils/hoursCalculator');
 const { checkArbZG } = require('../utils/arbzgGuard');
 const { sendShiftNotification } = require('../utils/notifications');
 
@@ -136,7 +136,9 @@ const createShift = async (req, res) => {
     } else if (avail?.status === 'limited' && avail.start_time && avail.end_time) {
       const avStart = avail.start_time.slice(0, 5);
       const avEnd = avail.end_time.slice(0, 5);
-      if (start_time.slice(0, 5) < avStart || end_time.slice(0, 5) > avEnd) {
+      const shiftInt = toIntervalMinutes(normDate, start_time, end_time);
+      const availInt = toIntervalMinutes(normDate, avStart, avEnd);
+      if (shiftInt.start < availInt.start || shiftInt.end > availInt.end) {
         warnings.push(
           `Hinweis: ${user.name} ist am ${normDate} nur eingeschränkt verfügbar (${avStart}–${avEnd}).`
         );
@@ -255,7 +257,9 @@ const updateShift = async (req, res) => {
     } else if (avail?.status === 'limited' && avail.start_time && avail.end_time) {
       const avStart = avail.start_time.slice(0, 5);
       const avEnd = avail.end_time.slice(0, 5);
-      if (start_time.slice(0, 5) < avStart || end_time.slice(0, 5) > avEnd) {
+      const shiftInt = toIntervalMinutes(normDate, start_time, end_time);
+      const availInt = toIntervalMinutes(normDate, avStart, avEnd);
+      if (shiftInt.start < availInt.start || shiftInt.end > availInt.end) {
         warnings.push(
           `Hinweis: Eingeschränkte Verfügbarkeit am ${normDate} (${avStart}–${avEnd}).`
         );

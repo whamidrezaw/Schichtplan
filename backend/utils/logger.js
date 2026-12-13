@@ -16,6 +16,10 @@ const logger = {
   error: (msg, meta) => console.error(formatLog('ERROR', msg, meta)),
 };
 
+// Geheime Kalender-Tokens in Request-Pfaden maskieren
+const sanitizePath = (rawPath) =>
+  String(rawPath || '').replace(/(\/calendar\/feed\/)[^/?#]+/i, '$1<REDACTED>');
+
 // Express-Middleware: Korrelations-ID (X-Request-Id) & strukturiertes Request-Logging
 const requestLogger = (req, res, next) => {
   const reqId = req.headers['x-request-id'] || crypto.randomUUID().slice(0, 8);
@@ -29,7 +33,7 @@ const requestLogger = (req, res, next) => {
     logger[level]('http_request', {
       requestId: reqId,
       method: req.method,
-      path: req.originalUrl,
+      path: sanitizePath(req.originalUrl),
       status: res.statusCode,
       durationMs,
       userId: req.user?.id || null,
@@ -39,4 +43,4 @@ const requestLogger = (req, res, next) => {
   next();
 };
 
-module.exports = { logger, requestLogger };
+module.exports = { logger, requestLogger, sanitizePath };

@@ -46,22 +46,6 @@ const evaluateSwapTarget = async (swap, targetUserId) => {
   const overlap = findOverlappingShift(candidate, otherShifts, swap.shift_id);
   const arbzgViolations = checkArbZG(candidate, otherShifts, swap.shift_id);
 
-  // Zusätzliche §3-ArbZG-Prüfung bei Mehrfachschichten am selben Tag (kumulierte Tagesarbeitszeit > 10 Std.)
-  if (sameDayShifts.length > 0) {
-    const candidateNet = calcShiftMinutes(candidate.start_time, candidate.end_time, candidate.break_minutes);
-    const existingSameDayNet = sameDayShifts.reduce(
-      (sum, s) => sum + calcShiftMinutes(s.start_time, s.end_time, s.break_minutes || 0),
-      0
-    );
-    const combinedNet = candidateNet + existingSameDayNet;
-    if (combinedNet > 600 && !arbzgViolations.some((v) => v.rule === 'ARBZG_DAILY_COMBINED_10H')) {
-      arbzgViolations.push({
-        rule: 'ARBZG_DAILY_COMBINED_10H',
-        message: `§3 ArbZG: Gesamte Netto-Arbeitszeit an diesem Tag läge bei ${(combinedNet / 60).toFixed(1)} Std. (über dem Maximum von 10 Std./Tag).`,
-      });
-    }
-  }
-
   return {
     target_user_id: targetUserId,
     is_free_on_day: sameDayShifts.length === 0 && !targetLeave,
@@ -252,7 +236,20 @@ const reviewSwap = async (req, res) => {
     const shiftDate = String(swap.shift_date).slice(0, 10);
     const timeRange = `${swap.start_time.slice(0, 5)}–${swap.end_time.slice(0, 5)}`;
 
+    if (swap.status === 'approved') {
+      return res.status(409).json({
+        message: 'Diese Tauschanfrage wurde bereits genehmigt und kann nicht erneut geändert werden.',
+        code: 'SWAP_ALREADY_APPROVED',
+      });
+    }
+
     if (status === 'approved') {
+      if (swap.shift_owner_id !== undefined && parseInt(swap.shift_owner_id, 10) !== parseInt(swap.requester_id, 10)) {
+        return res.status(409).json({
+          message: 'Die Schicht wurde zwischenzeitlich bereits einem anderen Mitarbeiter zugewiesen.',
+          code: 'SHIFT_OWNER_CHANGED',
+        });
+      }
       if (!finalTargetId) {
         return res.status(400).json({ message: 'Bitte wählen Sie einen Ersatz-Mitarbeiter für die Genehmigung.' });
       }
@@ -295,21 +292,6 @@ const reviewSwap = async (req, res) => {
         otherShifts,
         swap.shift_id
       );
-
-      const sameDayShifts = otherShifts.filter((s) => String(s.shift_date).slice(0, 10) === shiftDate);
-      if (sameDayShifts.length > 0) {
-        const candNet = calcShiftMinutes(swap.start_time, swap.end_time, swap.break_minutes || 0);
-        const existingNet = sameDayShifts.reduce(
-          (sum, s) => sum + calcShiftMinutes(s.start_time, s.end_time, s.break_minutes || 0),
-          0
-        );
-        if (candNet + existingNet > 600) {
-          arbzgViolations.push({
-            rule: 'ARBZG_DAILY_COMBINED_10H',
-            message: `§3 ArbZG: Gesamte Netto-Arbeitszeit an diesem Tag läge bei ${((candNet + existingNet) / 60).toFixed(1)} Std. (über dem Maximum von 10 Std./Tag).`,
-          });
-        }
-      }
 
       if (arbzgViolations.length > 0 && !override_arbzg) {
         return res.status(422).json({
@@ -406,6 +388,9 @@ const reviewSwap = async (req, res) => {
 
     res.json({ message: 'Tauschanfrage abgelehnt.' });
   } catch (err) {
+    if (err.code === 'SWAP_ALREADY_APPROVED' || err.code === 'SHIFT_OWNER_CHANGED') {
+      return res.status(409).json({ message: err.message, code: err.code });
+    }
     console.error(err);
     res.status(500).json({ message: 'Serverfehler.' });
   }
